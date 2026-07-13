@@ -8,6 +8,19 @@ export const TAG_TX_INNER = 5n;
 // Circuit version committed in tx_hash. Increment requires a full circuit re-keying.
 export const CIRCUIT_VERSION = 1n;
 
+// PRIVATE_CLAIM_V1 domain tags (additive). Distinct from TAG_NULLIFIER=1, TAG_LEAF=2,
+// TAG_NODE=3, TAG_TX=4, TAG_TX_INNER=5: claim and withdraw hashes are separated by
+// distinct position-0 Poseidon domain tags, so a WITHDRAW_SOL_V1 proof is not structurally
+// replayable as a claim under the intended schema. Pairwise distinct and disjoint from
+// 1..5; pinned by tests/zk_claim_intent_parity.ts and the Rust zk_hash::tests module.
+export const DOMAIN_CLAIM_ACTION_V1 = 6n;
+export const DOMAIN_CLAIM_CONTEXT_V1 = 7n;
+export const DOMAIN_CLAIM_INTENT_V1 = 8n;
+
+// Claim circuit version committed in claim_action_context_hash. Independent of
+// CIRCUIT_VERSION so claim and withdraw versioning can evolve separately.
+export const CLAIM_CIRCUIT_VERSION = 1n;
+
 // BN254 Fr modulus as 32-byte big-endian hex (no 0x prefix).
 export const BN254_FR_MODULUS_HEX =
   "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001";

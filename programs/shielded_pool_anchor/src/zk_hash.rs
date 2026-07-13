@@ -3,9 +3,11 @@ use solana_poseidon::{hashv, Endianness, Parameters, PoseidonSyscallError};
 
 use crate::errors::ShieldedPoolError;
 
-// Domain tags (match lib/zk_indexer/constants.ts and spec §1)
-const TAG_TX_INNER: u64 = 5;
-const TAG_TX: u64 = 4;
+// Domain tags (match lib/zk_indexer/constants.ts and spec §1).
+// Registered in crate::domain_tags::DOMAIN_TAG_REGISTRY, which asserts
+// uniqueness across all adapters. Values are hash-frozen.
+pub(crate) const TAG_TX_INNER: u64 = 5;
+pub(crate) const TAG_TX: u64 = 4;
 
 // Encode a u64 value as a 32-byte big-endian field element.
 // 24 zero bytes followed by the 8-byte big-endian representation.
@@ -128,6 +130,146 @@ pub(crate) fn compute_tx_hash(
         Parameters::Bn254X5,
         Endianness::BigEndian,
         &[&tag, &pubkeys_hash, &denom_b, &fee_b, &chain_b, &expiry_b, &circuit_b],
+    )
+    .map_err(poseidon_err)?;
+
+    Ok(hash.to_bytes())
+}
+
+// ── PRIVATE_CLAIM_V1 hash schema (additive) ─────────────────────────────────────
+//
+// New, domain-separated Poseidon schema for the PRIVATE_CLAIM_V1 adapter. Additive
+// only — the WITHDRAW_SOL_V1 path above (compute_pubkeys_hash / compute_tx_hash and
+// TAG_TX / TAG_TX_INNER) is unchanged and frozen.
+//
+// Domain tags are distinct from every existing tag (TAG_NULLIFIER=1, TAG_LEAF=2,
+// TAG_NODE=3, TAG_TX=4, TAG_TX_INNER=5): claim and withdraw hashes are separated by
+// distinct position-0 Poseidon domain tags, so a WITHDRAW_SOL_V1 proof is not
+// structurally replayable as a claim under the intended schema (and vice versa).
+//
+// pool_pda is intentionally NOT bound: PRIVATE_CLAIM_V1 has no settlement and no pool
+// mutation, and program_id + config_pda already scope the action to this deployment.
+// See docs/PRIVATE_CLAIM_V1.md.
+//
+// These functions are the locked reference + cross-language parity target (see
+// tests/zk_claim_intent_parity.ts) and, since Stage 5B, are wired into the on-chain
+// PRIVATE_CLAIM_V1 handler: instructions/private_claim.rs recomputes
+// claim_action_context_hash and claim_intent_hash through them on every claim.
+// compute_claim_context_commitment remains a reference/parity-only helper (the
+// handler treats the commitment as an opaque argument and never recomputes it),
+// hence the retained dead_code allowances.
+// Registered in crate::domain_tags::DOMAIN_TAG_REGISTRY (uniqueness asserted there).
+#[allow(dead_code)]
+pub(crate) const DOMAIN_CLAIM_ACTION_V1: u64 = 6;
+#[allow(dead_code)]
+pub(crate) const DOMAIN_CLAIM_CONTEXT_V1: u64 = 7;
+#[allow(dead_code)]
+pub(crate) const DOMAIN_CLAIM_INTENT_V1: u64 = 8;
+
+// Compute claim_context_commitment — an opaque, hiding commitment to the private claim
+// context. On-chain the handler treats this value as a single opaque field-element
+// argument and never recomputes it (the circuit proves knowledge of the preimage). This
+// reference exists for prover/tooling parity and cross-language tests only.
+//
+// Formula (PRIVATE_CLAIM_V1):
+//   claim_context_commitment = Poseidon(DOMAIN_CLAIM_CONTEXT_V1,
+//     claim_domain_commitment, verifier_context_commitment,
+//     request_metadata_commitment, claim_blinding)
+//
+// Each input is a 32-byte big-endian canonical BN254 Fr element. Matches the TS
+// computeClaimContextCommitment.
+#[allow(dead_code)]
+pub(crate) fn compute_claim_context_commitment(
+    claim_domain_commitment: &[u8; 32],
+    verifier_context_commitment: &[u8; 32],
+    request_metadata_commitment: &[u8; 32],
+    claim_blinding: &[u8; 32],
+) -> Result<[u8; 32]> {
+    let tag = u64_to_be_bytes32(DOMAIN_CLAIM_CONTEXT_V1);
+    let hash = hashv(
+        Parameters::Bn254X5,
+        Endianness::BigEndian,
+        &[
+            &tag,
+            claim_domain_commitment,
+            verifier_context_commitment,
+            request_metadata_commitment,
+            claim_blinding,
+        ],
+    )
+    .map_err(poseidon_err)?;
+
+    Ok(hash.to_bytes())
+}
+
+// Compute claim_action_context_hash from the public claim action context.
+//
+// Formula (PRIVATE_CLAIM_V1; pool_pda intentionally NOT bound):
+//   claim_action_context_hash = Poseidon(DOMAIN_CLAIM_ACTION_V1,
+//     program_id_lo, program_id_hi, config_pda_lo, config_pda_hi,
+//     submitter_lo, submitter_hi, chain_id, expiry_slot, circuit_version)
+//
+// Each pubkey is split into two little-endian u128 halves (locked split convention,
+// shared with WITHDRAW_SOL_V1). chain_id must come from config.chain_id — it is NOT an
+// instruction arg. Matches the TS computeClaimActionContextHash.
+#[allow(dead_code)]
+pub(crate) fn compute_claim_action_context_hash(
+    program_id: &Pubkey,
+    config_pda: &Pubkey,
+    submitter: &Pubkey,
+    chain_id: u64,
+    expiry_slot: u64,
+    circuit_version: u64,
+) -> Result<[u8; 32]> {
+    let (pid_lo, pid_hi) = split_pubkey_le_u128(program_id);
+    let (cfg_lo, cfg_hi) = split_pubkey_le_u128(config_pda);
+    let (sub_lo, sub_hi) = split_pubkey_le_u128(submitter);
+
+    let tag = u64_to_be_bytes32(DOMAIN_CLAIM_ACTION_V1);
+    let pid_lo_b = u128_to_be_bytes32(pid_lo);
+    let pid_hi_b = u128_to_be_bytes32(pid_hi);
+    let cfg_lo_b = u128_to_be_bytes32(cfg_lo);
+    let cfg_hi_b = u128_to_be_bytes32(cfg_hi);
+    let sub_lo_b = u128_to_be_bytes32(sub_lo);
+    let sub_hi_b = u128_to_be_bytes32(sub_hi);
+    let chain_b = u64_to_be_bytes32(chain_id);
+    let expiry_b = u64_to_be_bytes32(expiry_slot);
+    let circuit_b = u64_to_be_bytes32(circuit_version);
+
+    let hash = hashv(
+        Parameters::Bn254X5,
+        Endianness::BigEndian,
+        &[
+            &tag, &pid_lo_b, &pid_hi_b, &cfg_lo_b, &cfg_hi_b, &sub_lo_b, &sub_hi_b,
+            &chain_b, &expiry_b, &circuit_b,
+        ],
+    )
+    .map_err(poseidon_err)?;
+
+    Ok(hash.to_bytes())
+}
+
+// Compute claim_intent_hash by folding the on-chain-recomputed action-context hash with
+// the opaque claim_context_commitment.
+//
+// Formula (PRIVATE_CLAIM_V1):
+//   claim_intent_hash = Poseidon(DOMAIN_CLAIM_INTENT_V1,
+//     claim_action_context_hash, claim_context_commitment)
+//
+// DOMAIN_CLAIM_INTENT_V1 encodes the adapter id; because it differs from TAG_TX, a
+// claim_intent_hash and a WITHDRAW_SOL_V1 tx_hash are domain-separated by distinct
+// position-0 Poseidon tags. Both arguments are 32-byte big-endian field elements.
+// Matches the TS computeClaimIntentHash.
+#[allow(dead_code)]
+pub(crate) fn compute_claim_intent_hash(
+    claim_action_context_hash: &[u8; 32],
+    claim_context_commitment: &[u8; 32],
+) -> Result<[u8; 32]> {
+    let tag = u64_to_be_bytes32(DOMAIN_CLAIM_INTENT_V1);
+    let hash = hashv(
+        Parameters::Bn254X5,
+        Endianness::BigEndian,
+        &[&tag, claim_action_context_hash, claim_context_commitment],
     )
     .map_err(poseidon_err)?;
 
@@ -431,5 +573,309 @@ mod tests {
         )
         .unwrap();
         assert_ne!(base, alt);
+    }
+
+    // ── PRIVATE_CLAIM_V1 parity (mirror tests/zk_claim_intent_parity.ts) ───────────
+    //
+    // Synthetic, clearly non-real inputs. Pubkeys are repeated-nibble byte patterns,
+    // NOT real Solana addresses. Commitment inputs are synthetic canonical BN254 Fr
+    // field elements, NOT real claim metadata.
+    const SYN_CLAIM_PROGRAM_ID: [u8; 32] = [0x0a; 32];
+    const SYN_CLAIM_CONFIG_PDA: [u8; 32] = [0x0b; 32];
+    const SYN_CLAIM_SUBMITTER: [u8; 32] = [0x0c; 32];
+
+    const SYN_CLAIM_CHAIN_ID: u64 = 7;
+    const SYN_CLAIM_EXPIRY_SLOT: u64 = 123_456;
+    const SYN_CLAIM_CIRCUIT_VERSION: u64 = 1;
+
+    const SYN_CLAIM_DOMAIN_COMMITMENT: [u8; 32] = [0x0d; 32];
+    const SYN_VERIFIER_CONTEXT_COMMITMENT: [u8; 32] = [0x0e; 32];
+    const SYN_REQUEST_METADATA_COMMITMENT: [u8; 32] = [0x0f; 32];
+    const SYN_CLAIM_BLINDING: [u8; 32] = [0x10; 32];
+
+    // Expected outputs computed from circomlibjs 0.1.7 via the TS reference functions;
+    // identical constants are hardcoded in tests/zk_claim_intent_parity.ts. Equality
+    // under the solana_poseidon native path here is the cross-language parity check.
+    const EXPECTED_CLAIM_CONTEXT_COMMITMENT: [u8; 32] = [
+        0x2f, 0xa9, 0xd6, 0xc1, 0x2a, 0x84, 0xa4, 0xb5, 0x2f, 0xfc, 0xb6, 0x99, 0x5e, 0x4a,
+        0xd3, 0x66, 0x7d, 0xb3, 0xfc, 0x4b, 0x17, 0x4f, 0x9f, 0xe0, 0xcf, 0xcb, 0x6b, 0x3a,
+        0xc4, 0x46, 0x30, 0x00,
+    ];
+    const EXPECTED_CLAIM_ACTION_CONTEXT_HASH: [u8; 32] = [
+        0x15, 0xd1, 0x3f, 0xfc, 0x9b, 0x1a, 0xc3, 0x42, 0x9b, 0x85, 0x0b, 0x7a, 0xe4, 0x12,
+        0xa8, 0x16, 0xd6, 0x62, 0xfe, 0x70, 0x41, 0xbe, 0x8a, 0x02, 0x83, 0xbb, 0x4f, 0x5c,
+        0xb1, 0x45, 0x1b, 0x49,
+    ];
+    const EXPECTED_CLAIM_INTENT_HASH: [u8; 32] = [
+        0x25, 0xe9, 0x16, 0xb8, 0xeb, 0x70, 0x2f, 0xbe, 0x2d, 0x58, 0x83, 0x6a, 0xbf, 0x32,
+        0x7d, 0xf8, 0x98, 0xe8, 0xe0, 0xb4, 0xcb, 0xa1, 0xc8, 0xd9, 0x6b, 0x18, 0xf3, 0x2d,
+        0x26, 0xa4, 0xbb, 0xce,
+    ];
+
+    fn claim_cc_base() -> [u8; 32] {
+        compute_claim_context_commitment(
+            &SYN_CLAIM_DOMAIN_COMMITMENT,
+            &SYN_VERIFIER_CONTEXT_COMMITMENT,
+            &SYN_REQUEST_METADATA_COMMITMENT,
+            &SYN_CLAIM_BLINDING,
+        )
+        .unwrap()
+    }
+
+    fn claim_ac_base() -> [u8; 32] {
+        compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap()
+    }
+
+    fn bump_last(mut b: [u8; 32]) -> [u8; 32] {
+        b[31] ^= 0x01;
+        b
+    }
+
+    // 11. Claim domain tags are 6/7/8, pairwise distinct and disjoint from 1..=5.
+    #[test]
+    fn claim_domain_tags_distinct_and_disjoint() {
+        assert_eq!(DOMAIN_CLAIM_ACTION_V1, 6);
+        assert_eq!(DOMAIN_CLAIM_CONTEXT_V1, 7);
+        assert_eq!(DOMAIN_CLAIM_INTENT_V1, 8);
+        // existing position-0 tags: TAG_NULLIFIER=1, TAG_LEAF=2, TAG_NODE=3 (in-circuit /
+        // lib/zk_indexer), TAG_TX=4, TAG_TX_INNER=5 (this module).
+        assert_eq!(TAG_TX, 4);
+        assert_eq!(TAG_TX_INNER, 5);
+        let existing = [1u64, 2, 3, 4, 5];
+        let claim = [
+            DOMAIN_CLAIM_ACTION_V1,
+            DOMAIN_CLAIM_CONTEXT_V1,
+            DOMAIN_CLAIM_INTENT_V1,
+        ];
+        for i in 0..claim.len() {
+            for j in (i + 1)..claim.len() {
+                assert_ne!(claim[i], claim[j]);
+            }
+            assert!(!existing.contains(&claim[i]));
+        }
+    }
+
+    // 12. claim_context_commitment matches the parity vector.
+    #[test]
+    fn compute_claim_context_commitment_matches_ts_vector() {
+        assert_eq!(claim_cc_base(), EXPECTED_CLAIM_CONTEXT_COMMITMENT);
+    }
+
+    // 13. claim_action_context_hash matches the parity vector.
+    #[test]
+    fn compute_claim_action_context_hash_matches_ts_vector() {
+        assert_eq!(claim_ac_base(), EXPECTED_CLAIM_ACTION_CONTEXT_HASH);
+    }
+
+    // 14. claim_intent_hash matches the parity vector.
+    #[test]
+    fn compute_claim_intent_hash_matches_ts_vector() {
+        let r = compute_claim_intent_hash(&claim_ac_base(), &claim_cc_base()).unwrap();
+        assert_eq!(r, EXPECTED_CLAIM_INTENT_HASH);
+    }
+
+    // 15. Changing claim_domain_commitment changes claim_context_commitment.
+    #[test]
+    fn changing_claim_domain_commitment_changes_context_commitment() {
+        let alt = compute_claim_context_commitment(
+            &bump_last(SYN_CLAIM_DOMAIN_COMMITMENT),
+            &SYN_VERIFIER_CONTEXT_COMMITMENT,
+            &SYN_REQUEST_METADATA_COMMITMENT,
+            &SYN_CLAIM_BLINDING,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_cc_base());
+    }
+
+    // 16. Changing verifier_context_commitment changes claim_context_commitment.
+    #[test]
+    fn changing_verifier_context_commitment_changes_context_commitment() {
+        let alt = compute_claim_context_commitment(
+            &SYN_CLAIM_DOMAIN_COMMITMENT,
+            &bump_last(SYN_VERIFIER_CONTEXT_COMMITMENT),
+            &SYN_REQUEST_METADATA_COMMITMENT,
+            &SYN_CLAIM_BLINDING,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_cc_base());
+    }
+
+    // 17. Changing request_metadata_commitment changes claim_context_commitment.
+    #[test]
+    fn changing_request_metadata_commitment_changes_context_commitment() {
+        let alt = compute_claim_context_commitment(
+            &SYN_CLAIM_DOMAIN_COMMITMENT,
+            &SYN_VERIFIER_CONTEXT_COMMITMENT,
+            &bump_last(SYN_REQUEST_METADATA_COMMITMENT),
+            &SYN_CLAIM_BLINDING,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_cc_base());
+    }
+
+    // 18. Changing claim_blinding changes claim_context_commitment.
+    #[test]
+    fn changing_claim_blinding_changes_context_commitment() {
+        let alt = compute_claim_context_commitment(
+            &SYN_CLAIM_DOMAIN_COMMITMENT,
+            &SYN_VERIFIER_CONTEXT_COMMITMENT,
+            &SYN_REQUEST_METADATA_COMMITMENT,
+            &bump_last(SYN_CLAIM_BLINDING),
+        )
+        .unwrap();
+        assert_ne!(alt, claim_cc_base());
+    }
+
+    // 19. Changing program_id changes claim_action_context_hash.
+    #[test]
+    fn changing_program_id_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from([0x1a; 32]),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 20. Changing config_pda changes claim_action_context_hash.
+    #[test]
+    fn changing_config_pda_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from([0x1b; 32]),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 21. Changing submitter changes claim_action_context_hash.
+    #[test]
+    fn changing_submitter_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from([0x1c; 32]),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 22. Changing chain_id changes claim_action_context_hash.
+    #[test]
+    fn changing_chain_id_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID + 1,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 23. Changing expiry_slot changes claim_action_context_hash.
+    #[test]
+    fn changing_expiry_slot_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT + 1,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 24. Changing circuit_version changes claim_action_context_hash.
+    #[test]
+    fn changing_circuit_version_changes_action_context_hash() {
+        let alt = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION + 1,
+        )
+        .unwrap();
+        assert_ne!(alt, claim_ac_base());
+    }
+
+    // 25. Changing claim_context_commitment changes claim_intent_hash.
+    #[test]
+    fn changing_claim_context_commitment_changes_intent_hash() {
+        let alt_cc = compute_claim_context_commitment(
+            &SYN_CLAIM_DOMAIN_COMMITMENT,
+            &SYN_VERIFIER_CONTEXT_COMMITMENT,
+            &SYN_REQUEST_METADATA_COMMITMENT,
+            &bump_last(SYN_CLAIM_BLINDING),
+        )
+        .unwrap();
+        let base = compute_claim_intent_hash(&claim_ac_base(), &claim_cc_base()).unwrap();
+        let alt = compute_claim_intent_hash(&claim_ac_base(), &alt_cc).unwrap();
+        assert_ne!(base, alt);
+    }
+
+    // 26. Changing claim_action_context_hash changes claim_intent_hash.
+    #[test]
+    fn changing_action_context_hash_changes_intent_hash() {
+        let alt_ac = compute_claim_action_context_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER),
+            SYN_CLAIM_CHAIN_ID + 1,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        let base = compute_claim_intent_hash(&claim_ac_base(), &claim_cc_base()).unwrap();
+        let alt = compute_claim_intent_hash(&alt_ac, &claim_cc_base()).unwrap();
+        assert_ne!(base, alt);
+    }
+
+    // 27. Cross-adapter separation: for analogous synthetic inputs, claim_intent_hash and a
+    //     WITHDRAW_SOL_V1 tx_hash are domain-separated by distinct position-0 Poseidon tags
+    //     (DOMAIN_CLAIM_INTENT_V1=8 vs TAG_TX=4) and differ here.
+    #[test]
+    fn claim_intent_hash_differs_from_withdraw_tx_hash() {
+        let claim_intent =
+            compute_claim_intent_hash(&claim_ac_base(), &claim_cc_base()).unwrap();
+        let tx = compute_tx_hash(
+            &pubkey_from(SYN_CLAIM_PROGRAM_ID),
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA), // analogous pool_pda slot
+            &pubkey_from(SYN_CLAIM_CONFIG_PDA),
+            &pubkey_from(SYN_CLAIM_SUBMITTER), // analogous recipient slot
+            &pubkey_from(SYN_CLAIM_SUBMITTER), // analogous relayer slot
+            1_000_000_000,
+            0,
+            SYN_CLAIM_CHAIN_ID,
+            SYN_CLAIM_EXPIRY_SLOT,
+            SYN_CLAIM_CIRCUIT_VERSION,
+        )
+        .unwrap();
+        assert_ne!(claim_intent, tx);
     }
 }

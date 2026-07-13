@@ -30,6 +30,10 @@ import {
   TAG_TX,
   TAG_TX_INNER,
   CIRCUIT_VERSION as DEFAULT_CIRCUIT_VERSION,
+  DOMAIN_CLAIM_ACTION_V1,
+  DOMAIN_CLAIM_CONTEXT_V1,
+  DOMAIN_CLAIM_INTENT_V1,
+  CLAIM_CIRCUIT_VERSION,
   BN254_FR_MODULUS_HEX,
   TREE_DEPTH,
 } from "../zk_indexer/constants";
@@ -227,6 +231,124 @@ export function computeTxHash(
       chainId,
       expirySlot,
       circuitVersion,
+    ])
+  );
+}
+
+// ── PRIVATE_CLAIM_V1 hash schema (additive) ─────────────────────────────────────
+//
+// New, domain-separated Poseidon schema for the PRIVATE_CLAIM_V1 adapter. Additive
+// only — the WITHDRAW_SOL_V1 functions above are unchanged. Same encoding discipline:
+// Poseidon tag at position 0, pubkeys split LE into lo/hi u128 halves, all inputs
+// canonical BN254 Fr, outputs 64-char lowercase big-endian hex.
+//
+// pool_pda is intentionally NOT bound: PRIVATE_CLAIM_V1 has no settlement and no pool
+// mutation, and program_id + config_pda already scope the action to this deployment.
+// See docs/PRIVATE_CLAIM_V1.md.
+
+/**
+ * Compute claim_context_commitment — an opaque, hiding commitment to the private claim
+ * context. On-chain the handler treats this value as a single opaque field-element
+ * argument and never recomputes it; the circuit proves knowledge of the preimage. This
+ * reference is used by the prover/tooling and by cross-language parity tests.
+ *
+ * Formula (PRIVATE_CLAIM_V1):
+ *   Poseidon(DOMAIN_CLAIM_CONTEXT_V1,
+ *     claim_domain_commitment, verifier_context_commitment,
+ *     request_metadata_commitment, claim_blinding)
+ *
+ * Returns 64-char lowercase big-endian hex. All inputs must be canonical BN254 Fr.
+ *
+ * SECURITY: `claimBlinding` (and the committed inputs) must never be logged, printed,
+ * persisted to a tracked file, or emitted. They stay client-side.
+ */
+export function computeClaimContextCommitment(
+  claimDomainCommitment: bigint,
+  verifierContextCommitment: bigint,
+  requestMetadataCommitment: bigint,
+  claimBlinding: bigint
+): string {
+  assertCanonicalFr(claimDomainCommitment, "claimDomainCommitment");
+  assertCanonicalFr(verifierContextCommitment, "verifierContextCommitment");
+  assertCanonicalFr(requestMetadataCommitment, "requestMetadataCommitment");
+  assertCanonicalFr(claimBlinding, "claimBlinding");
+  return frBigIntToHex32(
+    poseidonHash([
+      DOMAIN_CLAIM_CONTEXT_V1,
+      claimDomainCommitment,
+      verifierContextCommitment,
+      requestMetadataCommitment,
+      claimBlinding,
+    ])
+  );
+}
+
+/**
+ * Compute claim_action_context_hash — recomputed on-chain from the real accounts and
+ * parameters. A substituted account/chain_id/expiry/version yields a mismatch.
+ *
+ * Formula (PRIVATE_CLAIM_V1; pool_pda intentionally NOT bound):
+ *   Poseidon(DOMAIN_CLAIM_ACTION_V1,
+ *     program_id_lo, program_id_hi, config_pda_lo, config_pda_hi,
+ *     submitter_lo, submitter_hi, chain_id, expiry_slot, circuit_version)
+ *
+ * Returns 64-char lowercase big-endian hex.
+ * Pubkey arguments accepted as base58 Solana pubkeys or 64-char hex.
+ * chain_id is read from config on-chain — it is NOT an arbitrary caller argument.
+ */
+export function computeClaimActionContextHash(
+  programId: string,
+  configPda: string,
+  submitter: string,
+  chainId: bigint,
+  expirySlot: bigint,
+  circuitVersion: bigint = CLAIM_CIRCUIT_VERSION
+): string {
+  assertCanonicalFr(chainId, "chainId");
+  assertCanonicalFr(expirySlot, "expirySlot");
+  assertCanonicalFr(circuitVersion, "circuitVersion");
+  const pid = splitPubkey(programId);
+  const cfg = splitPubkey(configPda);
+  const sub = splitPubkey(submitter);
+  return frBigIntToHex32(
+    poseidonHash([
+      DOMAIN_CLAIM_ACTION_V1,
+      pid.lo,
+      pid.hi,
+      cfg.lo,
+      cfg.hi,
+      sub.lo,
+      sub.hi,
+      chainId,
+      expirySlot,
+      circuitVersion,
+    ])
+  );
+}
+
+/**
+ * Compute claim_intent_hash by folding the on-chain-recomputed action-context hash with
+ * the opaque claim_context_commitment.
+ *
+ * Formula (PRIVATE_CLAIM_V1):
+ *   Poseidon(DOMAIN_CLAIM_INTENT_V1, claim_action_context_hash, claim_context_commitment)
+ *
+ * DOMAIN_CLAIM_INTENT_V1 encodes the adapter id, so a WITHDRAW_SOL_V1 tx_hash and a
+ * claim_intent_hash are domain-separated by distinct position-0 Poseidon tags.
+ *
+ * Returns 64-char lowercase big-endian hex. Both arguments must be 64-char lowercase hex.
+ */
+export function computeClaimIntentHash(
+  claimActionContextHashBeHex: string,
+  claimContextCommitmentBeHex: string
+): string {
+  assertHex64(claimActionContextHashBeHex, "claimActionContextHashBeHex");
+  assertHex64(claimContextCommitmentBeHex, "claimContextCommitmentBeHex");
+  return frBigIntToHex32(
+    poseidonHash([
+      DOMAIN_CLAIM_INTENT_V1,
+      hexToFrBigInt(claimActionContextHashBeHex),
+      hexToFrBigInt(claimContextCommitmentBeHex),
     ])
   );
 }

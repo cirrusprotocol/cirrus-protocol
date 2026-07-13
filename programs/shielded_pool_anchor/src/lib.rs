@@ -1,6 +1,10 @@
 use anchor_lang::prelude::*;
 
 pub mod constants;
+// Domain tag / adapter id registry — constants and tests only; not reachable
+// from any instruction handler and intentionally not part of the public
+// crate surface.
+mod domain_tags;
 pub mod errors;
 pub mod instructions;
 pub mod migration;
@@ -8,6 +12,9 @@ pub mod state;
 pub mod zk_hash;
 pub mod zk_verifier;
 pub mod zk_vk_withdraw_sol_v1;
+// PRIVATE_CLAIM_V1 VK constants (Stage 5B integrated, devnet-alpha only) —
+// consumed by zk_verifier::verify_private_claim_v1_proof.
+pub mod zk_vk_private_claim_v1;
 
 use instructions::initialize_pool::*;
 use instructions::initialize_config::*;
@@ -22,6 +29,7 @@ use instructions::deposit::*;
 use instructions::deposit_note::*;
 use instructions::init_note_tree::*;
 use instructions::withdraw_zk::*;
+use instructions::private_claim::*;
 
 use state::WithdrawIntent;
 
@@ -133,6 +141,39 @@ pub mod shielded_pool_anchor {
             nullifier_hash,
             denomination,
             fee,
+            expiry_slot,
+            circuit_version,
+        )
+    }
+
+    // PRIVATE_CLAIM_V1 — Stage 5B verifier integration (devnet-alpha only).
+    // Deterministic pre-verifier checks run first, then Groth16 verification
+    // over exactly [claim_root, claim_nullifier, claim_intent_hash]; the
+    // nullifier marker is consumed only after verifier success. Every failure
+    // path returns before that single mutation (the failing transaction
+    // reverts any marker init). A claim moves nothing: no transfer, pool
+    // debit/credit, recipient, relayer, fee, or event.
+    pub fn private_claim(
+        ctx: Context<PrivateClaim>,
+        proof_a: [u8; 64],
+        proof_b: [u8; 128],
+        proof_c: [u8; 64],
+        claim_root: [u8; 32],
+        claim_nullifier: [u8; 32],
+        claim_intent_hash: [u8; 32],
+        claim_context_commitment: [u8; 32],
+        expiry_slot: u64,
+        circuit_version: u64,
+    ) -> Result<()> {
+        instructions::private_claim::handler(
+            ctx,
+            proof_a,
+            proof_b,
+            proof_c,
+            claim_root,
+            claim_nullifier,
+            claim_intent_hash,
+            claim_context_commitment,
             expiry_slot,
             circuit_version,
         )
