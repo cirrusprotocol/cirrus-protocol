@@ -20,6 +20,11 @@ pub const ALLOWED_BUCKET_AMOUNTS: [u64; 5] = [
 
 pub const SUPPORTED_CIRCUIT_VERSION: u64 = 1;
 
+// PRIVATE_CLAIM_V1 claim-adapter circuit version. Intentionally a separate
+// constant from SUPPORTED_CIRCUIT_VERSION (WITHDRAW_SOL_V1): the two adapters
+// version independently.
+pub const PRIVATE_CLAIM_V1_SUPPORTED_CIRCUIT_VERSION: u64 = 1;
+
 pub fn is_canonical_fr(b: &[u8; 32]) -> bool {
     b < &BN254_FR_MODULUS
 }

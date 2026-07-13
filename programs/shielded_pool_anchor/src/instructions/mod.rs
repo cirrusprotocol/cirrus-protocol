@@ -12,3 +12,4 @@ pub mod deposit;
 pub mod deposit_note;
 pub mod init_note_tree;
 pub mod withdraw_zk;
+pub mod private_claim;

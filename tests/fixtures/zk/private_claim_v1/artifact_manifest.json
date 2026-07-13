@@ -1,0 +1,28 @@
+{
+  "schema_version": "2",
+  "circuit": "PRIVATE_CLAIM_V1",
+  "status": "integrated-devnet-alpha",
+  "audit_status": "not-audited",
+  "deployment_scope": "devnet-only",
+  "notes": "Stage 5B provenance record. The source ceremony was a fresh single-machine, single-contribution dev rehearsal (ptau generated locally, one phase-2 contribution with /dev/urandom entropy never printed; the Stage 4C candidate proving key had been deleted by rule, so Stage 5B re-exported against the byte-identical deterministic R1CS). It carries NO trusted-setup quality claim and is NOT promotable as production material. The transcribed Rust constants module is consumed by zk_verifier::verify_private_claim_v1_proof over exactly [claim_root, claim_nullifier, claim_intent_hash]; a claim moves nothing (no pool debit/credit, no transfer, no settlement surface) and the nullifier is consumed only after verifier success. Raw artifacts (ptau, r1cs, sym, verification_key.json, witness, proof, public, input) were never inside the repository; the dev-only proving artifacts needed for Stage 5C proof generation (final zkey, witness-generation wasm, metadata) are retained OUTSIDE the repository under an operator-local directory (<retained-private-claim-v1-artifact-dir>, whose final path segment is the verification_key_hash_sha256) with owner-only permissions, resolved at runtime and never recorded here; everything else was deleted. Only hashes are recorded here. Devnet-alpha only: a structurally valid VK is not privacy; a valid proof is not privacy, claim truth, entitlement, identity correctness, or safe metadata; devnet-alpha success is not mainnet readiness.",
+  "ptau_source": "generated locally for this dev rehearsal: snarkjs powersoftau new bn128 13 + one contribution + prepare phase2 (no published ceremony ptau; not promotable)",
+  "ptau_hash_sha256": "fdf10eb10a13df5d2c1293e9cf1617b2946e6b22e2280b6d6449e2f6f33f30a1",
+  "circuit_source_hash_sha256": "9aad97d6ad12e049ec70fb91956c381f67a5a58de0e4593e276ede9fc35aae1c",
+  "r1cs_hash_sha256": "3336ec4a6378417fe13d892ff44616d2c53c0b33b1aca5aec2ed9c5314907031",
+  "r1cs_shape": {
+    "public_inputs": 3,
+    "private_inputs": 55,
+    "constraints": 6744,
+    "wires": 6779,
+    "labels": 25262,
+    "curve": "bn-128"
+  },
+  "phase2_contribution_hash": "3464366c1358297c53032db97216eedf4598872bd1882dfe6a89a6830f6741891f804eac37a5ee986410cf02b8acb03fc0bb0652e6d377d45bffbd3c100a25ec",
+  "proving_key_hash_sha256": "24c30e54780ac9926f06fbd6dc4c3e6dcdf4311b5f4191ab0e6826f97a2ee8be",
+  "verification_key_hash_sha256": "46f18d5b5ea49439adaeee709b7d7040b47cfe60eb5990a0703603cff6b020c8",
+  "public_inputs_order": ["claim_root", "claim_nullifier", "claim_intent_hash"],
+  "rust_module": "programs/shielded_pool_anchor/src/zk_vk_private_claim_v1.rs",
+  "transcription_generator": "scripts/generate_rust_vk_private_claim_v1.ts",
+  "generated_at": "2026-07-04T10:53:53Z",
+  "generator_tool": "circom@2.1.6 + snarkjs@0.7.6 + circomlib@2.0.5"
+}

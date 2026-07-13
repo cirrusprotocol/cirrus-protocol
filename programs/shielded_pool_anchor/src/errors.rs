@@ -135,4 +135,25 @@ pub enum ShieldedPoolError {
 
     #[msg("nullifier_hash is not a canonical BN254 Fr element")]
     NonCanonicalNullifierHash,
+
+    // ── PRIVATE_CLAIM_V1 (variants appended in Stage 5A) ──────────────────────
+    // New variants are appended only; existing error codes stay stable.
+    // ClaimVerifierUnavailable is retained for error-code and IDL stability
+    // but has been unreachable since the Stage 5B verifier integration; its
+    // message text is kept verbatim so the IDL snapshot stays byte-identical.
+
+    #[msg("Claim action expired (current slot is past expiry_slot)")]
+    ClaimExpired,
+
+    #[msg("claim_intent_hash is not a canonical BN254 Fr element")]
+    NonCanonicalClaimIntentHash,
+
+    #[msg("claim_context_commitment is not a canonical BN254 Fr element")]
+    NonCanonicalClaimContextCommitment,
+
+    #[msg("claim_intent_hash does not match the on-chain recomputation")]
+    ClaimIntentHashMismatch,
+
+    #[msg("No PRIVATE_CLAIM_V1 verifying key is integrated; private_claim fails closed")]
+    ClaimVerifierUnavailable,
 }
