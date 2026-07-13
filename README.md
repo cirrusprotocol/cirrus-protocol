@@ -7,7 +7,7 @@
 > Real privacy also depends on anonymity set size, denomination discipline, relayer behavior,
 > secret handling, and operational setup.
 
-Cirrus Protocol's **Shielded Pool Anchor** is a Solana/Anchor prototype for fixed-denomination SOL withdrawal experiments — a private-settlement prototype, not a privacy product. Withdrawals are mediated by relayers and authorized by either a configurable committee of Ed25519 signing keys (`withdraw`) or a Groth16 ZK proof (`withdraw_zk`). The on-chain program enforces relayer and recipient binding, nullifier replay protection, and chain-id isolation.
+Cirrus Protocol's **Shielded Pool Anchor** is a Solana/Anchor prototype for a flexible ZK **private action adapter layer** — a private-settlement prototype, not a privacy product. A shared note tree, allowed-roots set, and protocol-wide nullifier keyspace validate Groth16-proven private actions under one invariant (`proof + root + global_nullifier + intent_hash = valid private action`); what an action *does* is defined per adapter — see [`docs/adapters/README.md`](docs/adapters/README.md). Two adapters exist today: `WITHDRAW_SOL_V1` (fixed-denomination SOL withdrawal via relayers, `withdraw_zk`) and `PRIVATE_CLAIM_V1` (a settlement-free private claim that consumes a note and moves nothing). Withdrawals can also be authorized by a configurable committee of Ed25519 signing keys (`withdraw`). The on-chain program enforces relayer and recipient binding, nullifier replay protection, and chain-id isolation.
 
 ---
 
@@ -108,6 +108,7 @@ New tester? Start with [`docs/TESTER_ONBOARDING.md`](docs/TESTER_ONBOARDING.md),
 - **Admin controls.** Verifier set rotation, threshold updates, and pause/unpause — all gated by `admin_authority`. Only the initializing admin can modify config.
 - **Canonical hashing.** Intent hash (Keccak256, 248-byte preimage) and handshake hash (Keccak256, 196-byte preimage) with versioned domain tags, verified by cross-language parity tests.
 - **ZK withdrawal (`withdraw_zk`).** Fixed-denomination withdrawals verified on-chain with real Groth16/BN254. The `tx_hash` public input binds recipient, relayer, pool and config PDAs, denomination, fee, `chain_id`, expiry slot, and circuit version. The verifier checks `[root, nullifier_hash, tx_hash]` via `alt_bn128_versioned_pairing`. LiteSVM integration tests run the real proof path and confirm tampered proof rejection.
+- **Private claim (`private_claim`).** The second adapter of the private action layer: proves note ownership under its own circuit and verifying key, consumes the shared global nullifier, and binds a domain-separated `claim_intent_hash` — with **no settlement and no event**. Source-integrated with deterministic suites in `test:zk-indexer`; Stage 5C e2e rehearsed locally; has since completed a guarded manual devnet promotion run — it remains devnet-only, manual, unaudited, and not mainnet-ready (not automated or permissionless public operation). See [`docs/adapters/PRIVATE_CLAIM_V1.md`](docs/adapters/PRIVATE_CLAIM_V1.md).
 - **On-chain events.** `WithdrawExecuted`, `ZkWithdrawExecuted`, `VerifierConfigUpdated`, `ProtocolPaused`, `ProtocolUnpaused`, `NullifierConsumed` — structured for indexing and observability.
 
 ## What is not promised
@@ -139,6 +140,8 @@ This is appropriate for a private controlled alpha. It is explicitly not a multi
 
 | Document                                                                               | Purpose                                                                                          |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [`docs/adapters/README.md`](docs/adapters/README.md)                                   | Private action adapter registry: the core invariant, common fields, per-adapter specs           |
+| [`docs/adapters/CONFORMANCE_CHECKLIST.md`](docs/adapters/CONFORMANCE_CHECKLIST.md)     | Adapter conformance checklist: what every new adapter must specify before merge/exposure        |
 | [`docs/ZK_REAL_PROOF_CU_BENCHMARK.md`](docs/ZK_REAL_PROOF_CU_BENCHMARK.md)             | LiteSVM real Groth16 proof CU benchmark: measured CU, recommended devnet-alpha compute limit     |
 | [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)                                     | What the on-chain program enforces vs. what it delegates off-chain                               |
 | [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)                               | Design gaps, trust model limitations, operational constraints                                    |
@@ -330,6 +333,28 @@ verifier accepts the known-good proof and rejects tampered bytes. Measured trans
 CU: approximately 119,664. Recommended devnet-alpha `SetComputeUnitLimit`: 200,000. See
 [`docs/ZK_REAL_PROOF_CU_BENCHMARK.md`](docs/ZK_REAL_PROOF_CU_BENCHMARK.md) for the full
 benchmark.
+
+### PRIVATE_CLAIM_V1 end-to-end rehearsal (local validator)
+
+The Stage 5C rehearsal generates a fresh `PRIVATE_CLAIM_V1` proof from the retained
+external proving artifacts (never committed; see
+[`tests/fixtures/zk/private_claim_v1/README.md`](tests/fixtures/zk/private_claim_v1/README.md))
+and drives a real `private_claim` transaction — success, replay rejection, and the full
+tamper matrix — against a script-spawned local `solana-test-validator`:
+
+```bash
+anchor build
+npx ts-node --project tsconfig.json scripts/ops/private_claim_v1_stage5c_rehearsal.ts
+```
+
+All generated material stays in a scratch directory outside the repo and is deleted at
+the end. See
+[`docs/PRIVATE_CLAIM_V1_STAGE5C_E2E_REHEARSAL_RESULT.md`](docs/PRIVATE_CLAIM_V1_STAGE5C_E2E_REHEARSAL_RESULT.md)
+for the full rehearsal record and caveats.
+
+The rehearsal is manual by design — it needs these retained external artifacts, a
+locally spawned validator, and a prebuilt program artifact — so it is not part of CI;
+the deterministic `PRIVATE_CLAIM_V1` suites run in `npm run test:zk-indexer` instead.
 
 ### ZK devnet live send smoke
 

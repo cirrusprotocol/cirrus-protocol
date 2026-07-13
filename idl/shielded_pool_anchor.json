@@ -571,6 +571,156 @@
       ]
     },
     {
+      "name": "private_claim",
+      "discriminator": [
+        117,
+        213,
+        23,
+        34,
+        170,
+        240,
+        18,
+        80
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  101,
+                  114,
+                  105,
+                  102,
+                  105,
+                  101,
+                  114,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "nullifier_marker",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  110,
+                  117,
+                  108,
+                  108,
+                  105,
+                  102,
+                  105,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "claim_nullifier"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "proof_a",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        },
+        {
+          "name": "proof_b",
+          "type": {
+            "array": [
+              "u8",
+              128
+            ]
+          }
+        },
+        {
+          "name": "proof_c",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        },
+        {
+          "name": "claim_root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "claim_nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "claim_intent_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "claim_context_commitment",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "expiry_slot",
+          "type": "u64"
+        },
+        {
+          "name": "circuit_version",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "remove_allowed_root",
       "discriminator": [
         150,
@@ -1397,6 +1547,31 @@
       "code": 6039,
       "name": "NonCanonicalNullifierHash",
       "msg": "nullifier_hash is not a canonical BN254 Fr element"
+    },
+    {
+      "code": 6040,
+      "name": "ClaimExpired",
+      "msg": "Claim action expired (current slot is past expiry_slot)"
+    },
+    {
+      "code": 6041,
+      "name": "NonCanonicalClaimIntentHash",
+      "msg": "claim_intent_hash is not a canonical BN254 Fr element"
+    },
+    {
+      "code": 6042,
+      "name": "NonCanonicalClaimContextCommitment",
+      "msg": "claim_context_commitment is not a canonical BN254 Fr element"
+    },
+    {
+      "code": 6043,
+      "name": "ClaimIntentHashMismatch",
+      "msg": "claim_intent_hash does not match the on-chain recomputation"
+    },
+    {
+      "code": 6044,
+      "name": "ClaimVerifierUnavailable",
+      "msg": "No PRIVATE_CLAIM_V1 verifying key is integrated; private_claim fails closed"
     }
   ],
   "types": [

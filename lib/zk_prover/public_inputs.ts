@@ -21,6 +21,15 @@ export const WITHDRAW_SOL_V1_PUBLIC_INPUTS_ORDER = [
   "tx_hash",
 ] as const;
 
+// Locked public-input order for the PRIVATE_CLAIM_V1 adapter (additive; does not affect
+// the WITHDRAW_SOL_V1 order above). The snarkjs normalizer for claims is added when the
+// claim circuit exists; this constant locks the order now.
+export const PRIVATE_CLAIM_V1_PUBLIC_INPUTS_ORDER = [
+  "claim_root",
+  "claim_nullifier",
+  "claim_intent_hash",
+] as const;
+
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
 export interface NormalizedPublicInputs {
