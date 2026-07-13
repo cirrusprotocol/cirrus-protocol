@@ -7,6 +7,7 @@
 
 import { expect } from "chai";
 import type { ZkProofJson } from "../lib/zk_prover/fixture";
+import { BN254_FR_MODULUS_HEX } from "../lib/zk_indexer/constants";
 import {
   BN254_FQ_MODULUS_DEC,
   BN254_FR_MODULUS_DEC,
@@ -58,6 +59,16 @@ describe("zk_proof_encoder_shape: encoding shape tests — NOT cryptographic pro
 
     it("BN254_FR_MODULUS_DEC is a decimal string", function () {
       expect(/^[0-9]+$/.test(BN254_FR_MODULUS_DEC)).to.be.true;
+    });
+
+    it("BN254_FR_MODULUS_DEC equals the canonical BN254 Fr modulus", function () {
+      expect(BN254_FR_MODULUS_DEC).to.equal(
+        "21888242871839275222246405745257275088548364400416034343698204186575808495617"
+      );
+      // Cross-check against the repo's canonical hex source (lib/zk_indexer/constants.ts).
+      expect(BigInt(BN254_FR_MODULUS_DEC)).to.equal(
+        BigInt("0x" + BN254_FR_MODULUS_HEX)
+      );
     });
   });
 

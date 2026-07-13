@@ -17,8 +17,10 @@ export const BN254_FQ_MODULUS_DEC =
 // BN254 scalar field modulus (Fr).
 // Used for public inputs (root, nullifier_hash, tx_hash).
 // Must NOT be used for proof coordinate negation — proof coordinates use Fq, not Fr.
+// Decimal form of BN254_FR_MODULUS_HEX (lib/zk_indexer/constants.ts); pinned by
+// tests/zk_proof_encoder_shape.ts.
 export const BN254_FR_MODULUS_DEC =
-  "21888242871839275217838404197654757664998891166987897764917837483962643527169";
+  "21888242871839275222246405745257275088548364400416034343698204186575808495617";
 
 const BN254_FQ = BigInt(BN254_FQ_MODULUS_DEC);
 
